@@ -56,6 +56,7 @@ Rode com `.venv/bin/python app.py <comando>`:
 | `diagnostico` | Mostra o que responde agora |
 | `testar-site` | Percorre o site e para antes de registrar |
 | `modo real` / `modo teste` | Liga ou desliga a abertura de chamados |
+| `listar` | Mostra o histórico de quedas, com protocolo e total por dia |
 | `relatorio` | Gera PDF e HTML em `relatorios/` |
 | `verificar` | Aponta arquivos alterados depois do lacre |
 | `importar` | Inclui quedas antigas de um `historico.csv`, no formato de `historico.exemplo.csv` |

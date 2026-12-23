@@ -7,6 +7,7 @@ Comandos:
   python app.py configurar      pergunta seus dados e cria o .env
   python app.py diagnostico     mostra quais aparelhos e serviços respondem agora
   python app.py modo real       passa a abrir chamados (ou: modo teste)
+  python app.py listar          mostra o histórico de quedas e o total por dia
   python app.py relatorio       gera um relatório em PDF e HTML na pasta relatorios
   python app.py verificar       confere se algum arquivo dos dossiês foi alterado
 """
@@ -595,6 +596,10 @@ def importar(arquivo):
             p = DADOS / ini.strftime("%Y-%m-%d_%H-%M-%S")
             if (p / "lacre.json").exists():
                 continue
+            igual = ja_existe(ini, fim)
+            if igual and igual != p.name:
+                print(f"{p.name} pulada: já existe {igual}")
+                continue
             p.mkdir(exist_ok=True)
             s = (fim - ini).total_seconds()
             d = {"inicio": ini.isoformat(), "fim": fim.isoformat(), "duracao_segundos": round(s),
@@ -618,6 +623,41 @@ def importar(arquivo):
             n += 1
             print(p.name, d["duracao_texto"], "| dados do HA:", d["dados_brutos_do_ha"])
     print(n, "quedas importadas")
+
+
+def ja_existe(ini, fim, folga=dt.timedelta(minutes=3)):
+    """Nome do dossiê que já cobre este período, se houver."""
+    for p in dossies():
+        d = ler(p)
+        a = dt.datetime.fromisoformat(d["inicio"])
+        b = dt.datetime.fromisoformat(d["fim"]) if d.get("fim") else a + dt.timedelta(minutes=10)
+        if a - folga <= fim and ini <= b + folga:
+            return p.name
+    return None
+
+
+def listar():
+    dia, n, seg, tn, ts = None, 0, 0, 0, 0
+
+    def fecha():
+        if dia:
+            print(f"   {dia:%d/%m}: {n} queda(s), {texto_duracao(seg)}\n")
+
+    for p in dossies():
+        d = ler(p)
+        a = dt.datetime.fromisoformat(d["inicio"])
+        if a.date() != dia:
+            fecha()
+            dia, n, seg = a.date(), 0, 0
+        dur = d.get("duracao_segundos") or 0
+        n, seg, tn, ts = n + 1, seg + dur, tn + 1, ts + dur
+        real = d["origem"].startswith("monitoramento")
+        l = d.get("light") or {}
+        fim = f"{dt.datetime.fromisoformat(d['fim']):%H:%M:%S}" if d.get("fim") else "agora   "
+        print(f"{a:%d/%m %H:%M:%S} a {fim}  {d.get('duracao_texto') or 'em andamento':<16} "
+              f"{'medida  ' if real else 'estimada'}  {l.get('protocolo') or l.get('resultado') or 'sem chamado'}")
+    fecha()
+    print(f"TOTAL: {tn} queda(s), {texto_duracao(ts)} sem luz")
 
 
 # ---------------------------------------------------------------- relatório
@@ -827,6 +867,8 @@ if __name__ == "__main__":
         print("Algo mais:", r["mensagem_enviada"] or "CAMPO NÃO ENCONTRADO, iria sem o texto")
     elif cmd == "configurar":
         configurar()
+    elif cmd == "listar":
+        listar()
     elif cmd == "relatorio":
         relatorio()
     elif cmd == "diagnostico":
