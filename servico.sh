@@ -21,8 +21,8 @@ RestartSec=10
 [Install]
 WantedBy=multi-user.target
 UNIT
-# espera o relógio acertar pela internet antes de medir horários
-sudo systemctl enable systemd-time-wait-sync.service 2>/dev/null || true
+# espera o relógio acertar pela internet antes de medir horários (no WSL, quem acerta é o Windows)
+grep -qi microsoft /proc/version || sudo systemctl enable systemd-time-wait-sync.service 2>/dev/null || true
 sudo systemctl daemon-reload
 sudo systemctl enable monitor-light.service
 sudo systemctl restart monitor-light.service
