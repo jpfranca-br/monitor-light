@@ -43,6 +43,7 @@ TEM_HA = bool(HA_URL and HA_TOKEN)
 CONFIRMAR_S = int(E("CONFIRMAR_SEGUNDOS", "30"))
 MAX_DIA = int(E("MAX_REGISTROS_DIA", "20"))
 MODO = E("MODO", "teste").lower()
+ESPERA_AVISOS = int(E("ESPERA_AVISOS_SEGUNDOS", "30"))
 MARGEM = int(E("MARGEM_PROVAS_SEGUNDOS", "600"))
 TENSAO_MIN = float(E("TENSAO_MINIMA", "50"))
 SITE = E("LIGHT_URL", "https://agenciavirtual.light.com.br/AGV_Falta_de_Luz_VW/MainFlow.FaltaDeLuzAreaNaoLogada.aspx")
@@ -142,14 +143,55 @@ def ha(metodo, rota, **kw):
     return r.json()
 
 
+def pendentes(novos=None):
+    """Lê a fila de avisos não entregues ou, com `novos`, grava a fila."""
+    f = DADOS / "avisos_pendentes.json"
+    if novos is None:
+        try:
+            return json.loads(f.read_text("utf-8"))
+        except (OSError, ValueError):
+            return []
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(novos, ensure_ascii=False, indent=1), "utf-8")
+    tmp.replace(f)
+
+
+def notificar(titulo, texto):
+    ha("POST", f"/api/services/notify/{NOTIFY}", json={"title": titulo, "message": texto})
+
+
 def avisar(titulo, texto):
     log("AVISO", titulo, "|", texto)
-    if not (HA_URL and NOTIFY):
+    if not (TEM_HA and NOTIFY):
         return
-    try:
-        ha("POST", f"/api/services/notify/{NOTIFY}", json={"title": titulo, "message": texto})
-    except Exception as e:
-        log("falha ao notificar:", type(e).__name__)
+    with trava:
+        fila = pendentes()
+        if not fila:                          # com fila, entra no fim, para chegar na ordem
+            try:
+                return notificar(titulo, texto)
+            except Exception:
+                log("Home Assistant fora do ar: aviso guardado para enviar depois")
+        pendentes(fila + [{"quando": agora().isoformat(), "titulo": titulo, "texto": texto}])
+
+
+def entregar_pendentes():
+    while True:
+        time.sleep(ESPERA_AVISOS)
+        with trava:
+            fila = pendentes()
+            limite = agora() - dt.timedelta(hours=24)
+            fila = [a for a in fila if dt.datetime.fromisoformat(a["quando"]) > limite]
+            enviados = 0
+            for a in fila:
+                q = dt.datetime.fromisoformat(a["quando"])
+                try:
+                    notificar(a["titulo"], f"[{q:%d/%m %H:%M}] {a['texto']}")
+                except Exception:
+                    break
+                enviados += 1
+                pendentes(fila[enviados:])
+            if enviados:
+                log(f"{enviados} aviso(s) atrasado(s) entregue(s)")
 
 
 def leitura_medidor():
@@ -503,11 +545,15 @@ def monitorar():
             if not d.get("light"):
                 atualizar(p, light={"resultado": "incerto_verificar_no_site" if d.get("clicou_registrar_em")
                                     else "interrompido"})
+                if d.get("clicou_registrar_em"):
+                    avisar("Falta de luz", f"O monitor parou logo após clicar em registrar na queda {p.name}. Confira no site da Light.")
             if d.get("fim"):
                 threading.Thread(target=fechar_dossie, args=(p,), daemon=True).start()
             else:
                 atualizar(p, monitor_reiniciado_em=agora().isoformat())
                 aberta = p
+    if TEM_HA and NOTIFY:
+        threading.Thread(target=entregar_pendentes, daemon=True).start()
     visto_ligado = False
     suspeita = None
     log(f"monitorando | modo {MODO} | {len(SEM_NOBREAK)} aparelhos sem nobreak")

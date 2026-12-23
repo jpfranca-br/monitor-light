@@ -42,7 +42,7 @@ Sem o Home Assistant, você também perde as leituras no dossiê e o aviso no ce
 - Confere de novo se ainda falta luz antes de clicar em **Registrar**. Se ela já voltou, guarda a queda sem abrir chamado.
 - Informa no campo "Quer dizer algo mais?" quantas vezes já faltou luz no dia e na semana.
 - Clica uma única vez por queda. Se não vir a confirmação, avisa e não repete.
-- Manda o protocolo para o celular, se houver Home Assistant.
+- Manda o protocolo para o celular, se houver Home Assistant. Se ele estiver fora do ar, guarda o aviso e envia quando voltar, com a hora original, por até 24 horas.
 
 ## Comandos
 
