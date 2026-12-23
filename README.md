@@ -2,7 +2,7 @@
 
 ## TL;DR
 
-Detecta cada queda de luz em casa, abre o chamado no site da Light (Rio de Janeiro) e guarda um dossiê com as provas. Usa um medidor de energia no Home Assistant e aparelhos da rede local.
+Detecta cada queda de luz em casa, abre o chamado no site da Light (Rio de Janeiro) e guarda um dossiê com as provas. Precisa só de aparelhos da rede local; com um medidor de energia no Home Assistant, a prova fica mais forte.
 
 ```bash
 git clone https://github.com/jpfranca-br/monitor-light.git && cd monitor-light
@@ -16,17 +16,25 @@ Projeto pessoal, sem vínculo com a Light. Use só para a sua própria unidade c
 ## O que você precisa
 
 - Ubuntu ou Debian (serve o WSL), com o computador e a internet ligados durante a queda, de preferência num nobreak.
-- Home Assistant com um medidor que informe a tensão, e um token de acesso de longa duração.
 - Pelo menos dois aparelhos na tomada, com IP fixo e uma porta aberta (por exemplo, um ESPHome na porta 6053).
-- O roteador no nobreak.
+- Modem e roteador no nobreak.
+- Opcional, mas recomendado: Home Assistant com um medidor que informe a tensão, e um token de acesso de longa duração.
 
 ## Como decide que faltou luz
 
 As condições precisam valer por 30 segundos:
 
 1. Todos os aparelhos sem nobreak pararam de responder.
-2. O roteador, no nobreak, continua respondendo.
-3. O medidor não enviou tensão normal nesse intervalo: ficou perto de zero ou sem enviar dados. Se o Home Assistant também caiu, isso fica anotado no dossiê.
+2. A rede continua de pé: o roteador responde ou, se você não informar um IP, a internet funciona.
+3. Com medidor: ele não enviou tensão normal nesse intervalo. Se o Home Assistant também caiu, isso fica anotado no dossiê.
+
+| Configuração | Risco de chamado falso |
+|---|---|
+| Aparelhos + rede + medidor | Muito baixo |
+| Aparelhos + rede, com um aparelho ligado por cabo | Baixo |
+| Só aparelhos no Wi-Fi + rede | Maior: um ponto de acesso travado parece falta de luz |
+
+Sem o Home Assistant, você também perde as leituras no dossiê e o aviso no celular.
 
 ## O que faz em cada queda
 
@@ -34,7 +42,7 @@ As condições precisam valer por 30 segundos:
 - Confere de novo se ainda falta luz antes de clicar em **Registrar**. Se ela já voltou, guarda a queda sem abrir chamado.
 - Informa no campo "Quer dizer algo mais?" quantas vezes já faltou luz no dia e na semana.
 - Clica uma única vez por queda. Se não vir a confirmação, avisa e não repete.
-- Manda o protocolo para o celular, pelo Home Assistant.
+- Manda o protocolo para o celular, se houver Home Assistant.
 
 ## Comandos
 
@@ -58,7 +66,7 @@ Uma pasta por queda em `dados/`, com a data e a hora de início:
 | Arquivo | Conteúdo |
 |---|---|
 | `queda.json` | Início, fim, duração, como foi detectada, protocolo e hora do servidor da Light |
-| `home_assistant.json` | Leituras brutas, de 10 min antes a 10 min depois |
+| `home_assistant.json` | Leituras brutas, de 10 min antes a 10 min depois (com Home Assistant) |
 | `tela_1_antes_de_registrar.png`, `tela_2_protocolo.png` | Imagens do site |
 | `pagina_protocolo.html` | Página do protocolo |
 | `lacre.json` | SHA-256 de cada arquivo, ligado ao dossiê anterior |

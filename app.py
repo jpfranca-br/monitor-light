@@ -38,6 +38,8 @@ FASES = [s.strip() for s in E("MEDIDOR_TENSAO", "").split(",") if s.strip()]
 EXTRAS = [s.strip() for s in E("ENTIDADES_PROVA", "").split(",") if s.strip()]
 SEM_NOBREAK = [s.strip() for s in E("APARELHOS_SEM_NOBREAK", "").split(",") if s.strip()]
 COM_NOBREAK = [s.strip() for s in E("APARELHOS_COM_NOBREAK", "").split(",") if s.strip()]
+INTERNET = [s.strip() for s in E("TESTE_INTERNET", "1.1.1.1:443,8.8.8.8:443").split(",") if s.strip()]
+TEM_HA = bool(HA_URL and HA_TOKEN)
 CONFIRMAR_S = int(E("CONFIRMAR_SEGUNDOS", "30"))
 MAX_DIA = int(E("MAX_REGISTROS_DIA", "20"))
 MODO = E("MODO", "teste").lower()
@@ -153,6 +155,8 @@ def avisar(titulo, texto):
 def leitura_medidor():
     """Lista de (tensão ou None, horário da última leitura ou None), uma por fase."""
     out = []
+    if not TEM_HA:
+        return out
     for e in FASES:
         try:
             s = ha("GET", f"/api/states/{e}", timeout=4)
@@ -190,10 +194,14 @@ def responde(alvo, espera=1.5):
         return False
 
 
-def situacao():
-    com = {a: responde(a) for a in COM_NOBREAK}
+def situacao(tudo=False):
+    """(rede de pé, aparelhos sem nobreak). A rede só é testada quando os aparelhos somem."""
     sem = {a: responde(a) for a in SEM_NOBREAK}
-    return com, sem
+    if any(sem.values()) and not tudo:
+        return {}, sem
+    if COM_NOBREAK:
+        return {a: responde(a) for a in COM_NOBREAK}, sem
+    return {"internet": any(responde(a, 3) for a in INTERNET)}, sem
 
 
 # ---------------------------------------------------------------- site da Light
@@ -414,12 +422,13 @@ def fechar_dossie(p):
     """Espera a margem, junta os dados brutos do HA e lacra."""
     d = ler(p)
     ini, fim = (dt.datetime.fromisoformat(d[k]) for k in ("inicio", "fim"))
-    time.sleep(max(0, (fim + dt.timedelta(seconds=MARGEM) - agora()).total_seconds()))
+    if TEM_HA:
+        time.sleep(max(0, (fim + dt.timedelta(seconds=MARGEM) - agora()).total_seconds()))
     for _ in range(60):                       # o registro na Light pode ainda estar em andamento
         if ler(p).get("light"):
             break
         time.sleep(5)
-    for tentativa in range(24):               # até 2 h: o servidor do HA pode estar reiniciando
+    for tentativa in range(24 if TEM_HA else 0):               # até 2 h: o servidor do HA pode estar reiniciando
         try:
             h = historico_ha(ini - dt.timedelta(seconds=MARGEM), fim + dt.timedelta(seconds=MARGEM))
             (p / "home_assistant.json").write_text(json.dumps(h, ensure_ascii=False, indent=1), "utf-8")
@@ -428,7 +437,8 @@ def fechar_dossie(p):
             log("histórico do HA falhou:", type(e).__name__)
             time.sleep(300)
     else:
-        atualizar(p, aviso="não foi possível obter o histórico do Home Assistant")
+        atualizar(p, aviso="não foi possível obter o histórico do Home Assistant" if TEM_HA
+                  else "sem leituras de medidor: o Home Assistant não está configurado")
     h = lacrar(p)
     if h:
         avisar("Dossiê da queda pronto", f"{p.name} | {d['duracao_texto']} | lacre {h}")
@@ -444,14 +454,18 @@ def abrir_queda(ini, com, sem):
     p = DADOS / ini.strftime("%Y-%m-%d_%H-%M-%S")
     p.mkdir(parents=True, exist_ok=True)
     leituras = leitura_medidor()
-    medidor = ("e medidor sem enviar tensão normal nesse intervalo" if any(q for _, q in leituras)
-               else "; medidor não consultado, porque o Home Assistant também estava fora do ar")
+    if any(q for _, q in leituras):
+        medidor = " e medidor sem enviar tensão normal nesse intervalo"
+    elif TEM_HA and FASES:
+        medidor = "; medidor não consultado, porque o Home Assistant também estava fora do ar"
+    else:
+        medidor = "; sem medidor configurado"
+    rede = "aparelhos com nobreak respondendo" if COM_NOBREAK else "internet funcionando"
     gravar(p, {
         "inicio": ini.isoformat(), "fim": None, "origem": "monitoramento em tempo real",
         "unidade_consumidora": E("UC"),
-        "como_foi_detectada": f"aparelhos sem nobreak fora do ar por {CONFIRMAR_S} s, aparelhos com nobreak "
-                              "respondendo" + ("" if medidor.startswith(";") else " ") + medidor,
-        "aparelhos_com_nobreak": com, "aparelhos_sem_nobreak": sem,
+        "como_foi_detectada": f"aparelhos sem nobreak fora do ar por {CONFIRMAR_S} s, {rede}{medidor}",
+        "rede_de_pe": com, "aparelhos_sem_nobreak": sem,
         "medidor_na_confirmacao": [{"entidade": e, "tensao": v, "ultima_leitura": q.isoformat() if q else None}
                                    for e, (v, q) in zip(FASES, leituras)],
         "confirmada_em": agora().isoformat(), "modo": MODO,
@@ -468,8 +482,14 @@ def encerrar_queda(p, fim, obs=None):
 
 
 def monitorar():
-    if not SEM_NOBREAK or not COM_NOBREAK or not FASES:
-        sys.exit("Preencha APARELHOS_SEM_NOBREAK, APARELHOS_COM_NOBREAK e MEDIDOR_TENSAO no .env")
+    if not SEM_NOBREAK:
+        sys.exit("Preencha APARELHOS_SEM_NOBREAK no .env")
+    if not TEM_HA or not FASES:
+        log("aviso: sem medidor. Se só o Wi-Fi cair, pode parecer falta de luz. Use pelo menos um aparelho ligado por cabo.")
+    if not TEM_HA or not NOTIFY:
+        log("aviso: sem notificação no celular. Os avisos aparecem só aqui.")
+    if not COM_NOBREAK:
+        log("rede conferida pelo acesso à internet")
     unica = socket.socket()
     try:
         unica.bind(("127.0.0.1", 47653))
@@ -537,14 +557,14 @@ def importar(arquivo):
                  "unidade_consumidora": E("UC"), "observacao": l["observacao"] or None,
                  "importada_em": agora().isoformat()}
             try:
-                h = historico_ha(ini - dt.timedelta(seconds=MARGEM), fim + dt.timedelta(seconds=MARGEM))
+                h = [] if not TEM_HA else historico_ha(ini - dt.timedelta(seconds=MARGEM), fim + dt.timedelta(seconds=MARGEM))
                 h = [x for x in h if x]
                 medidas = [x for serie in h for x in serie
                            if x.get("last_changed") and dt.datetime.fromisoformat(x["last_changed"])
                            > ini - dt.timedelta(seconds=MARGEM)]
                 if medidas:
                     (p / "home_assistant.json").write_text(json.dumps(h, ensure_ascii=False, indent=1), "utf-8")
-                d["dados_brutos_do_ha"] = "incluídos" if medidas else "não existem mais no HA"
+                d["dados_brutos_do_ha"] = "incluídos" if medidas else "não existem mais no HA" if TEM_HA else "Home Assistant não configurado"
             except Exception as e:
                 sys.exit(f"Não consegui ler o HA ({type(e).__name__}). Nada foi lacrado para {p.name}; rode de novo.")
             gravar(p, d)
@@ -637,9 +657,9 @@ e começou em {hora(maior['inicio']):%d/%m às %H:%M}. Chamados abertos pelo mon
 <p class=obs>A queda conta no dia em que começou. O tempo é dividido à meia-noite.</p>
 <h2>Todas as quedas</h2><table><thead><tr><th class=n>Dia<th class=n>Início<th class=n>Fim<th class=n>Duração<th>Horário<th>Protocolo<th>Observações</thead>{''.join(linhas)}</table>
 <h2>Como foi medido</h2>
-<p><b>Quedas medidas:</b> um programa verifica a casa a cada poucos segundos. Ele registra falta de luz quando dois aparelhos ligados só na tomada
-param de responder, o roteador continua respondendo e o medidor de energia deixa de enviar tensão normal, tudo por {CONFIRMAR_S} segundos.
-O medidor é lido pelo servidor da casa. Quando o servidor também desliga na queda, não há como consultar o medidor na hora, e o registro se apoia nos aparelhos e no roteador.</p>
+<p><b>Quedas medidas:</b> um programa verifica a casa a cada poucos segundos. Ele registra falta de luz quando todos os aparelhos ligados só na tomada
+(são {len(SEM_NOBREAK)}) param de responder e {'o roteador continua respondendo' if COM_NOBREAK else 'a internet continua funcionando'}, por {CONFIRMAR_S} segundos.
+{'O medidor de energia também não pode ter enviado tensão normal nesse intervalo. Ele é lido pelo servidor da casa: quando o servidor também desliga na queda, não há como consultá-lo na hora, e o registro se apoia nos aparelhos e na rede.' if TEM_HA and FASES else 'Não há medidor de energia conectado.'}</p>
 <p><b>Quedas estimadas:</b> reconstruídas a partir do consumo gravado pelo medidor e dos registros de início do servidor da casa.
 A margem é de 1 a 3 minutos em cada ponta, salvo nota na tabela.
 Quedas curtas demais para desligar o servidor não aparecem.</p>
@@ -689,24 +709,30 @@ def configurar():
         return lambda v: len(re.sub(r"\D", "", v)) in n
 
     lista = lambda v: bool(v) and all(re.fullmatch(r"[^,:\s]+:\d+", x.strip()) for x in v.split(","))
+    print("Home Assistant e roteador são opcionais: para pular, digite um traço (-).\n")
+    opc = lambda ok: (lambda v: v == "-" or ok(v))
     novos = {
         "UC": pergunta("UC", "Número da unidade consumidora (na conta de luz)", digitos(range(8, 16)), "só os números, de 8 a 15"),
-        "HA_URL": pergunta("HA_URL", "Endereço do Home Assistant (ex.: http://192.168.0.10:8123)",
-                           lambda v: v.startswith("http"), "comece com http:// ou https://"),
-        "MEDIDOR_TENSAO": pergunta("MEDIDOR_TENSAO", "Sensores de tensão do medidor, separados por vírgula",
-                                   lambda v: "sensor." in v, "ex.: sensor.medidor_fase_a,sensor.medidor_fase_b"),
+        "HA_URL": pergunta("HA_URL", "Endereço do Home Assistant, ou - (ex.: http://192.168.0.10:8123)",
+                           opc(lambda v: v.startswith("http")), "comece com http:// ou https://, ou digite -"),
         "APARELHOS_SEM_NOBREAK": pergunta("APARELHOS_SEM_NOBREAK", "Aparelhos que desligam sem luz (IP:porta, separados por vírgula)",
                                           lista, "ex.: 192.168.0.21:6053,192.168.0.22:6053"),
-        "APARELHOS_COM_NOBREAK": pergunta("APARELHOS_COM_NOBREAK", "Roteador ou outro aparelho no nobreak (IP:porta)",
-                                          lista, "ex.: 192.168.0.1:80"),
+        "APARELHOS_COM_NOBREAK": pergunta("APARELHOS_COM_NOBREAK", "Roteador ou outro aparelho no nobreak (IP:porta), ou - para usar a internet",
+                                          opc(lista), "ex.: 192.168.0.1:80, ou digite -"),
         "CPF": pergunta("CPF", "CPF do titular da conta", digitos((11, 14)), "precisa ter 11 números"),
         "CEP": pergunta("CEP", "CEP", digitos((8,)), "precisa ter 8 números"),
         "TELEFONE": pergunta("TELEFONE", "Telefone com DDD", digitos((10, 11)), "precisa ter 10 ou 11 números"),
         "PONTO_REFERENCIA": pergunta("PONTO_REFERENCIA", "Ponto de referência", lambda v: 0 < len(v) <= 100, "até 100 letras"),
         "SO_NO_MEU_IMOVEL": pergunta("SO_NO_MEU_IMOVEL", "A luz falta SÓ no seu imóvel? (sim/nao)",
                                      lambda v: v.lower() in ("sim", "nao", "não"), "responda sim ou nao").lower().replace("ã", "a"),
-        "HA_TOKEN": pergunta("HA_TOKEN", "Token do Home Assistant", lambda v: len(v) > 20, "cole o token inteiro"),
     }
+    if novos["HA_URL"] != "-":
+        novos["HA_TOKEN"] = pergunta("HA_TOKEN", "Token do Home Assistant", lambda v: len(v) > 20, "cole o token inteiro")
+        novos["MEDIDOR_TENSAO"] = pergunta("MEDIDOR_TENSAO", "Sensores de tensão do medidor, separados por vírgula, ou -",
+                                           opc(lambda v: "sensor." in v), "ex.: sensor.medidor_fase_a,sensor.medidor_fase_b, ou digite -")
+    else:
+        novos.update(HA_TOKEN="", MEDIDOR_TENSAO="", HA_NOTIFY="")
+    novos = {k: "" if v == "-" else v for k, v in novos.items()}
     trocar_env(**novos)
     print("\nSalvo em", ENV)
     if novos["SO_NO_MEU_IMOVEL"] == "sim":
@@ -714,26 +740,28 @@ def configurar():
 
 
 def diagnostico():
-    com, sem = situacao()
+    com, sem = situacao(tudo=True)
     for a, v in com.items():
-        print(f"com nobreak  {a}: {'responde' if v else 'NÃO RESPONDE'}")
+        print(f"rede         {a}: {'responde' if v else 'NÃO RESPONDE'}")
     for a, v in sem.items():
         print(f"sem nobreak  {a}: {'responde' if v else 'não responde'}")
-    print("medidor:", [v for v, _ in leitura_medidor()])
-    try:
-        ha("GET", "/api/")
-        print("Home Assistant: ok")
-    except requests.HTTPError as e:
-        print("Home Assistant: recusou o token" if e.response.status_code == 401 else f"Home Assistant: erro {e.response.status_code}")
-    except Exception:
-        print("Home Assistant: fora do ar")
+    if TEM_HA:
+        print("medidor:", [v for v, _ in leitura_medidor()] or "não configurado")
+        try:
+            ha("GET", "/api/")
+            print("Home Assistant: ok")
+        except requests.HTTPError as e:
+            print("Home Assistant: recusou o token" if e.response.status_code == 401 else f"Home Assistant: erro {e.response.status_code}")
+        except Exception:
+            print("Home Assistant: fora do ar")
+    else:
+        print("Home Assistant: não configurado")
     try:
         print("site da Light:", requests.get(SITE, timeout=15).status_code)
     except Exception:
         print("site da Light: sem acesso")
     if not all(com.values()):
-        print("\nO aparelho 'com nobreak' precisa responder sempre, senão nenhuma queda é detectada."
-              "\nCorrija APARELHOS_COM_NOBREAK no .env.")
+        print("\nA linha 'rede' precisa responder sempre, senão nenhuma queda é detectada.")
 
 
 if __name__ == "__main__":
