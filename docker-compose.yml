@@ -1,0 +1,13 @@
+services:
+  monitor-light:
+    build: .
+    container_name: monitor-light
+    restart: unless-stopped
+    network_mode: host
+    ipc: host
+    env_file: .env
+    environment:
+      TZ: America/Sao_Paulo
+      DADOS: /dados
+    volumes:
+      - ./dados:/dados

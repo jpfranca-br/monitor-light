@@ -1,0 +1,6 @@
+.env
+dados/
+.venv/
+relatorios/
+historico.csv
+__pycache__/
