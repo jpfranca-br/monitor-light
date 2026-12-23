@@ -8,6 +8,7 @@ Detecta cada queda de luz em casa, abre o chamado no site da Light (Rio de Janei
 git clone https://github.com/jpfranca-br/monitor-light.git && cd monitor-light
 bash instalar.sh                    # pergunta os dados, testa o site sem registrar e pergunta se ativa o modo real
 bash iniciar.sh                     # monitora; deixe rodando
+bash servico.sh                     # ou: roda sempre, iniciando com o computador
 .venv/bin/python app.py relatorio   # gera o PDF com as quedas
 ```
 
@@ -15,7 +16,7 @@ Projeto pessoal, sem vínculo com a Light. Use só para a sua própria unidade c
 
 ## O que você precisa
 
-- Ubuntu ou Debian (serve o WSL), com o computador e a internet ligados durante a queda, de preferência num nobreak.
+- Ubuntu ou Debian de 64 bits (serve WSL ou Raspberry Pi), com o computador e a internet ligados durante a queda, de preferência num nobreak.
 - Pelo menos dois aparelhos na tomada, com IP fixo e uma porta aberta (por exemplo, um ESPHome na porta 6053).
 - Modem e roteador no nobreak.
 - Opcional, mas recomendado: Home Assistant com um medidor que informe a tensão, e um token de acesso de longa duração.
@@ -74,6 +75,12 @@ Uma pasta por queda em `dados/`, com a data e a hora de início:
 O lacre mostra que o arquivo não mudou desde então. Ele não prova sozinho que a medição está certa.
 
 **`.env`, `dados/`, `relatorios/` e `historico.csv` têm dados pessoais** e estão no `.gitignore`. Guarde uma cópia deles em lugar privado.
+
+## Mudar de computador
+
+1. No antigo, pare o monitor depois do aviso "Dossiê da queda pronto".
+2. No novo, clone o projeto e copie do antigo o `.env`, a pasta `dados/` e, se houver, o `historico.csv`. Não copie a `.venv`.
+3. No novo, rode `bash instalar.sh` (Enter mantém os dados), `.venv/bin/python app.py verificar` e `bash servico.sh`.
 
 ## Docker
 
