@@ -83,3 +83,7 @@ Não rode em dois computadores ao mesmo tempo: cada queda viraria dois chamados.
 - O site da Light pode mudar. Nesse caso o script para, salva a imagem do erro e avisa.
 - Se o site pedir CAPTCHA, o script para.
 - Só foi mapeado o caminho em que a falta de luz **não** é somente no seu imóvel.
+
+## Licença
+
+[MIT](LICENSE)
