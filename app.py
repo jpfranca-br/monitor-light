@@ -17,6 +17,9 @@ from pathlib import Path
 
 import requests
 
+os.environ.setdefault("TZ", "America/Sao_Paulo")      # a Light atende só o Rio de Janeiro
+if hasattr(time, "tzset"):
+    time.tzset()
 AQUI = Path(__file__).resolve().parent
 ENV = AQUI / ".env"
 
@@ -223,6 +226,34 @@ def historico_ha(ini, fim):
     ents = ",".join(FASES + EXTRAS)
     return ha("GET", f"/api/history/period/{ini.isoformat()}", timeout=60, params={
         "end_time": fim.isoformat(), "filter_entity_id": ents, "significant_changes_only": "0"})
+
+
+def volta_pelo_ha(ini):
+    """Quando a luz voltou, segundo o HA: 1ª tensão normal ou religamento de algum aparelho depois de `ini`."""
+    if not TEM_HA:
+        return None
+    depois, achados = ini + dt.timedelta(seconds=10), []
+    try:
+        series = historico_ha(ini, agora())
+    except Exception:
+        return None
+    for serie in series:
+        ent = serie[0].get("entity_id", "") if serie else ""
+        for x in serie:
+            try:
+                if ent in FASES:
+                    q = dt.datetime.fromisoformat(x["last_changed"])
+                    if float(x["state"]) <= TENSAO_MIN:
+                        continue
+                else:
+                    if not re.match(r"\d{4}-\d\d-\d\dT", x["state"]):
+                        continue
+                    q = dt.datetime.fromisoformat(x["state"])       # sensor com a hora do último boot
+                if depois < q <= agora():
+                    achados.append(q.astimezone())
+            except (KeyError, ValueError, TypeError):
+                continue
+    return min(achados) if achados else None
 
 
 # ---------------------------------------------------------------- detecção
@@ -564,9 +595,14 @@ def monitorar():
         if aberta:
             if any(sem.values()) or medidor_prova_luz(dt.datetime.fromisoformat(ler(aberta)["inicio"])
                                                       + dt.timedelta(seconds=10)):
-                reinicio = ler(aberta).get("monitor_reiniciado_em")
-                encerrar_queda(aberta, t, f"o monitor também parou e só voltou em {reinicio}; "
-                               "o fim real pode ter sido antes" if reinicio else None)
+                d = ler(aberta)
+                fim, obs = t, None
+                if d.get("monitor_reiniciado_em"):
+                    volta = volta_pelo_ha(dt.datetime.fromisoformat(d["inicio"]))
+                    fim = volta or t
+                    obs = ("o monitor também parou nesta queda; a hora da volta veio do Home Assistant" if volta else
+                           f"o monitor também parou e só voltou em {d['monitor_reiniciado_em']}; o fim real pode ter sido antes")
+                encerrar_queda(aberta, fim, obs)
                 log("luz voltou", aberta.name)
                 aberta, suspeita, visto_ligado = None, None, True
         elif any(sem.values()):
