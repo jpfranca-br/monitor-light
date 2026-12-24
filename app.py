@@ -8,6 +8,7 @@ Comandos:
   python app.py diagnostico     mostra quais aparelhos e serviços respondem agora
   python app.py modo real       passa a abrir chamados (ou: modo teste)
   python app.py listar          mostra o histórico de quedas e o total por dia
+  python app.py corrigir        acerta o fim de quedas em que o monitor também parou
   python app.py relatorio       gera um relatório em PDF e HTML na pasta relatorios
   python app.py verificar       confere se algum arquivo dos dossiês foi alterado
 """
@@ -555,6 +556,28 @@ def encerrar_queda(p, fim, obs=None):
     threading.Thread(target=fechar_dossie, args=(p,), daemon=True).start()
 
 
+def corrigir_fim(p):
+    """Queda fechada só quando o monitor voltou: usa a hora do HA. Só mexe antes do lacre e guarda o valor anterior."""
+    d = ler(p)
+    if not d.get("monitor_reiniciado_em") or not d.get("fim") or d.get("correcao"):
+        return None
+    if (p / "lacre.json").exists():
+        return "já lacrada, não alterada"
+    ini, antes = dt.datetime.fromisoformat(d["inicio"]), dt.datetime.fromisoformat(d["fim"])
+    volta = volta_pelo_ha(ini)
+    if not volta:
+        return "sem a hora da volta no Home Assistant"
+    if (antes - volta).total_seconds() < 60:
+        return None
+    s = (volta - ini).total_seconds()
+    atualizar(p, fim=volta.isoformat(), duracao_segundos=round(s), duracao_texto=texto_duracao(s),
+              conta_como_3_minutos_ou_mais=s >= 180,
+              observacao="o monitor também parou nesta queda; a hora da volta veio do Home Assistant",
+              correcao={"feita_em": agora().isoformat(), "fim_anterior": d["fim"],
+                        "motivo": "o fim anterior era a hora em que o monitor voltou, e não a luz"})
+    return f"fim corrigido de {antes:%d/%m %H:%M:%S} para {volta:%d/%m %H:%M:%S}, duração {texto_duracao(s)}"
+
+
 def monitorar():
     if not SEM_NOBREAK:
         sys.exit("Preencha APARELHOS_SEM_NOBREAK no .env")
@@ -580,6 +603,7 @@ def monitorar():
                 if d.get("clicou_registrar_em"):
                     avisar("Falta de luz", f"O monitor parou logo após clicar em registrar na queda {p.name}. Confira no site da Light.")
             if d.get("fim"):
+                corrigir_fim(p)
                 threading.Thread(target=fechar_dossie, args=(p,), daemon=True).start()
             else:
                 atualizar(p, monitor_reiniciado_em=agora().isoformat())
@@ -903,6 +927,13 @@ if __name__ == "__main__":
         print("Algo mais:", r["mensagem_enviada"] or "CAMPO NÃO ENCONTRADO, iria sem o texto")
     elif cmd == "configurar":
         configurar()
+    elif cmd == "corrigir":
+        res = [(p.name, corrigir_fim(p)) for p in dossies()]
+        for nome, txt in res:
+            if txt:
+                print(nome, txt)
+        if not any(t for _, t in res):
+            print("Nada a corrigir.")
     elif cmd == "listar":
         listar()
     elif cmd == "relatorio":
